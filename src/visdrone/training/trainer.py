@@ -37,6 +37,24 @@ def validate_optimizer_config(optimizer_cfg: dict[str, Any]) -> None:
         )
 
 
+def _resolve_unique_run_dir(
+    project_dir: Path,
+    name: str,
+    *,
+    exist_ok: bool,
+) -> tuple[str, Path]:
+    """Return a single directory shared by experiment metadata and Ultralytics outputs."""
+    candidate_dir = project_dir / name
+    if exist_ok or not candidate_dir.exists():
+        return name, candidate_dir
+
+    idx = 2
+    while (project_dir / f"{name}_{idx}").exists():
+        idx += 1
+    unique_name = f"{name}_{idx}"
+    return unique_name, project_dir / unique_name
+
+
 def _read_split_hashes() -> dict[str, Any] | None:
     manifest_path = paths.SPLITS / "split_manifest.json"
     if not manifest_path.is_file():
@@ -129,10 +147,14 @@ def train_detector(
     model_name = str(config["model"]["name"])
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem = Path(model_name).stem if model_name.endswith((".pt", ".yaml")) else model_name
-    experiment_name = str(overrides["name"]) if overrides.get("name") else f"{stem}_{timestamp}"
+    requested_name = str(overrides["name"]) if overrides.get("name") else f"{stem}_{timestamp}"
 
     project_dir = paths.resolve_config_path(config["logging"]["project"])
-    run_dir = project_dir / experiment_name
+    experiment_name, run_dir = _resolve_unique_run_dir(
+        project_dir,
+        requested_name,
+        exist_ok=bool(config["logging"]["exist_ok"]),
+    )
     paths.ensure_dirs(run_dir, paths.LOGS)
 
     metadata = {
@@ -190,7 +212,9 @@ def train_detector(
         max_det=int(inf_cfg["max_det"]),
         project=str(project_dir),
         name=experiment_name,
-        exist_ok=bool(log_cfg["exist_ok"]),
+        # trainer.py already guarantees unique naming above; pass exist_ok=True so Ultralytics
+        # writes weights/results into run_dir alongside experiment_config.json.
+        exist_ok=True,
         plots=bool(log_cfg["plots"]),
         save_json=bool(log_cfg["save_json"]),
         save=bool(trn_cfg["save"]),

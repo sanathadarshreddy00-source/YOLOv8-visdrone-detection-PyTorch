@@ -148,6 +148,7 @@ def test_train_detector_forwards_hyperparams_and_resume(
     assert train_kwargs["save_json"] is False
     assert train_kwargs["project"] == str(runs_dir)
     assert train_kwargs["name"] == "r2_unit_test"
+    assert train_kwargs["exist_ok"] is True
     assert (runs_dir / "r2_unit_test" / "experiment_config.json").is_file()
 
     ckpt = tmp_path / "last.pt"
@@ -158,6 +159,33 @@ def test_train_detector_forwards_hyperparams_and_resume(
         yolo_cls=_CapturingYOLO,
     )
     assert resume_result["train_kwargs"] == {"resume": True}
+
+
+def test_train_detector_increments_existing_run_dir_without_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_data_yaml = tmp_path / "visdrone_runtime.yaml"
+    fake_data_yaml.write_text("path: .\n", encoding="utf-8")
+    monkeypatch.setattr(paths, "write_ultralytics_data_yaml", lambda template_path: fake_data_yaml)
+
+    runs_dir = tmp_path / "runs"
+    existing_dir = runs_dir / "r1_colab"
+    existing_dir.mkdir(parents=True)
+    sentinel = existing_dir / "keep.txt"
+    sentinel.write_text("existing", encoding="utf-8")
+
+    result = train_detector(
+        config_path="configs/train/yolo11s_1280.yaml",
+        overrides={"project": str(runs_dir), "name": "r1_colab", "device": "cpu"},
+        yolo_cls=_DummyYOLO,
+    )
+
+    train_kwargs = result["train_kwargs"]
+    assert train_kwargs["name"] == "r1_colab_2"
+    assert train_kwargs["exist_ok"] is True
+    assert (runs_dir / "r1_colab_2" / "experiment_config.json").is_file()
+    assert sentinel.read_text(encoding="utf-8") == "existing"
+    assert not (existing_dir / "experiment_config.json").exists()
 
 
 def test_colab_notebook_valid_json_structure() -> None:
@@ -174,5 +202,7 @@ def test_colab_notebook_valid_json_structure() -> None:
         "scripts/03_evaluate.py",
         "configs/train/yolo11s_1280.yaml",
         "configs/train/yolo26s_1280.yaml",
+        "ASSETS_URL",
+        "VisDrone2019-DET-train.zip",
     ):
         assert expected in all_sources
