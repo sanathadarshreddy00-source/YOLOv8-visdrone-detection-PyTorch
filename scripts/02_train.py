@@ -21,6 +21,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch", type=int, default=None, help="Override batch size.")
     parser.add_argument("--workers", type=int, default=None, help="Override dataloader workers.")
     parser.add_argument("--device", type=str, default=None, help="Override CUDA/CPU device.")
+    parser.add_argument(
+        "--project",
+        type=str,
+        default=None,
+        help="Override logging output project directory (e.g. Google Drive path).",
+    )
+    parser.add_argument(
+        "--name",
+        type=str,
+        default=None,
+        help="Override experiment run directory name (default: <model>_<timestamp>).",
+    )
+    parser.add_argument(
+        "--save-period",
+        type=int,
+        default=None,
+        help="Override periodic checkpoint frequency in epochs.",
+    )
+    parser.add_argument(
+        "--resume",
+        type=str,
+        default=None,
+        help="Resume training from an existing last.pt checkpoint path.",
+    )
     return parser.parse_args()
 
 
@@ -33,6 +57,10 @@ def main() -> None:
         "batch": args.batch,
         "workers": args.workers,
         "device": args.device,
+        "project": args.project,
+        "name": args.name,
+        "save_period": args.save_period,
+        "resume": args.resume,
     }
     results = train_detector(config_path=args.config, overrides=overrides)
     metrics = getattr(results, "results_dict", {}) or {}

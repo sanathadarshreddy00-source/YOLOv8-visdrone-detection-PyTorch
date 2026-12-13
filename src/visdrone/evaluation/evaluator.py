@@ -88,6 +88,11 @@ def collect_ultralytics_predictions(
 
     detections: dict[str, ImageDetections] = {}
     latencies_ms: list[float] = []
+    stage_samples: dict[str, list[float]] = {
+        "preprocess": [],
+        "inference": [],
+        "postprocess": [],
+    }
 
     for img_path in image_paths:
         _sync_cuda_if_available()
@@ -103,6 +108,13 @@ def collect_ultralytics_predictions(
         _sync_cuda_if_available()
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         latencies_ms.append(elapsed_ms)
+
+        if results:
+            speed = getattr(results[0], "speed", None)
+            if isinstance(speed, dict):
+                for stage in ("preprocess", "inference", "postprocess"):
+                    if stage in speed and speed[stage] is not None:
+                        stage_samples[stage].append(float(speed[stage]))
 
         boxes_obj = results[0].boxes if results else None
         if boxes_obj is not None and len(boxes_obj) > 0:
@@ -123,6 +135,14 @@ def collect_ultralytics_predictions(
 
     lat_arr = np.asarray(latencies_ms, dtype=np.float64)
     mean_ms = float(np.mean(lat_arr))
+    stage_ms: dict[str, float] | None = None
+    if any(stage_samples.values()):
+        stage_ms = {
+            f"{stage}_ms": round(float(np.mean(vals)), 3)
+            for stage, vals in stage_samples.items()
+            if vals
+        }
+
     latency_stats = {
         "num_images": len(image_paths),
         "warmup_images": warmup_count,
@@ -132,6 +152,7 @@ def collect_ultralytics_predictions(
         "p50_ms": round(float(np.percentile(lat_arr, 50)), 3),
         "p95_ms": round(float(np.percentile(lat_arr, 95)), 3),
         "fps": round(1000.0 / mean_ms, 2) if mean_ms > 0 else 0.0,
+        "stage_ms": stage_ms,
         **_device_info(),
     }
     return detections, latency_stats
@@ -230,6 +251,7 @@ def evaluate_detector(
         ignore_ioa_thresh=ignore_ioa_thresh,
         cm_conf=cm_conf,
         cm_iou=cm_iou,
+        operating_confs=config.get("operating_confs"),
     )
 
     unmasked_summary: dict[str, Any] | None = None

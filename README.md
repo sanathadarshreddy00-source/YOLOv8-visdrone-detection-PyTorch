@@ -34,8 +34,10 @@ export VISDRONE_DATA_ROOT="/content/drive/MyDrive/datasets/VisDrone2019"
 - `configs/`
   - `paths.yaml` — canonical dataset and output paths (`data/raw/VisDrone2019/`, `dataset/`, `splits/`).
   - `visdrone.yaml` — path-relative Ultralytics dataset template (materialized to `configs/visdrone_runtime.yaml` at runtime).
-  - `train/baseline_640.yaml` — explicit training hyperparameters (no silent `optimizer="auto"` overrides).
-  - `eval/default.yaml` — evaluation and visualization settings.
+  - `train/` — explicit training configs (`baseline_640.yaml`, `yolo11s_1280.yaml`, `yolo26s_1280.yaml`, no silent `optimizer="auto"` overrides).
+  - `eval/default.yaml` — evaluation, operating-point confidence, and visualization settings.
+- `notebooks/`
+  - `colab_train.ipynb` — reproducible Colab Pro training & validation runner (`R0`/`R1`/`R2`) with Google Drive checkpoint persistence.
 - `src/visdrone/` — installable Python library:
   - `data/` — `VisDroneConverter` (YOLO conversion + ignored-region JSON sidecars) and `split.py` (sequence-grouped splitting + overlap verification).
   - `training/` — config-faithful Ultralytics trainer logging git commit and split SHA-256 hashes.

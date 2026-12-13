@@ -24,8 +24,9 @@ training:
   device: 0
   amp: true
   save: true
-  save_period: -1
+  save_period: 10
   close_mosaic: 10
+  multi_scale: 0.0
 
 optimizer:
   name: "SGD"
@@ -38,6 +39,7 @@ optimizer:
   warmup_epochs: 3.0
   warmup_momentum: 0.8
   warmup_bias_lr: 0.1
+  nbs: 64
 
 augmentation:
   hsv_h: 0.015
@@ -53,6 +55,7 @@ augmentation:
   mosaic: 1.0
   mixup: 0.15
   copy_paste: 0.1
+  erasing: 0.4
 
 loss:
   box: 7.5
@@ -69,7 +72,7 @@ logging:
   exist_ok: false
   verbose: true
   plots: true
-  save_json: true
+  save_json: false
 
 data_filtering:
   filter_ignored: true

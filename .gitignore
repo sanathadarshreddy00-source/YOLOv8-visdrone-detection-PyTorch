@@ -12,6 +12,7 @@ build/
 # Jupyter
 .ipynb_checkpoints/
 *.ipynb
+!notebooks/*.ipynb
 
 # Test & lint caches
 .pytest_cache/

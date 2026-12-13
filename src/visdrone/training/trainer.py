@@ -50,13 +50,48 @@ def _read_split_hashes() -> dict[str, Any] | None:
     }
 
 
+def build_model(
+    model_cfg: dict[str, Any],
+    *,
+    resume_path: str | Path | None = None,
+    yolo_cls: type[Any] | None = None,
+) -> Any:
+    """Instantiate an Ultralytics ``YOLO`` model from config or checkpoint."""
+    if yolo_cls is None:
+        from ultralytics import YOLO
+
+        yolo_cls = YOLO
+
+    if resume_path is not None:
+        resolved = paths.resolve_config_path(resume_path)
+        if not resolved.exists():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resolved}")
+        return yolo_cls(str(resolved))
+
+    cfg_ref = model_cfg.get("cfg")
+    if cfg_ref:
+        model = yolo_cls(str(cfg_ref))
+        weights_ref = model_cfg.get("weights")
+        if weights_ref:
+            model.load(str(weights_ref))
+        return model
+
+    model_name = str(model_cfg.get("weights") or model_cfg["name"])
+    pretrained = bool(model_cfg.get("pretrained", True))
+    if model_name.endswith((".pt", ".yaml")):
+        model_ref = model_name
+    else:
+        model_ref = f"{model_name}.pt" if pretrained else f"{model_name}.yaml"
+    return yolo_cls(model_ref)
+
+
 def train_detector(
     config_path: Path | str = "configs/train/baseline_640.yaml",
     overrides: dict[str, Any] | None = None,
+    *,
+    yolo_cls: type[Any] | None = None,
 ) -> Any:
     """Train a YOLO detector strictly according to YAML config + CLI overrides."""
-    from ultralytics import YOLO
-
     config = load_train_config(config_path)
     overrides = overrides or {}
 
@@ -72,21 +107,29 @@ def train_detector(
         config["data"]["workers"] = int(overrides["workers"])
     if overrides.get("device") is not None:
         config["training"]["device"] = overrides["device"]
+    if overrides.get("project"):
+        config["logging"]["project"] = str(overrides["project"])
+    if overrides.get("save_period") is not None:
+        config["training"]["save_period"] = int(overrides["save_period"])
 
     validate_optimizer_config(config.get("optimizer", {}))
 
     set_seed(int(config["seed"]))
 
+    resume_override = overrides.get("resume") or config["training"].get("resume")
+    if resume_override:
+        model = build_model(config["model"], resume_path=resume_override, yolo_cls=yolo_cls)
+        return model.train(resume=True)
+
     template_yaml = paths.resolve_config_path(config["data"]["yaml_path"])
     runtime_data_yaml = paths.write_ultralytics_data_yaml(template_path=template_yaml)
 
-    model_name = str(config["model"]["name"])
-    model_ref = model_name if model_name.endswith(".pt") else f"{model_name}.pt"
-    model = YOLO(model_ref)
+    model = build_model(config["model"], yolo_cls=yolo_cls)
 
+    model_name = str(config["model"]["name"])
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    stem = model_name.removesuffix(".pt")
-    experiment_name = f"{stem}_{timestamp}"
+    stem = Path(model_name).stem if model_name.endswith((".pt", ".yaml")) else model_name
+    experiment_name = str(overrides["name"]) if overrides.get("name") else f"{stem}_{timestamp}"
 
     project_dir = paths.resolve_config_path(config["logging"]["project"])
     run_dir = project_dir / experiment_name
@@ -114,6 +157,7 @@ def train_detector(
         batch=int(trn_cfg["batch"]),
         device=trn_cfg["device"],
         close_mosaic=int(trn_cfg.get("close_mosaic", 10)),
+        multi_scale=float(trn_cfg.get("multi_scale", 0.0)),
         optimizer=opt_cfg["name"],
         lr0=float(opt_cfg["lr0"]),
         lrf=float(opt_cfg["lrf"]),
@@ -123,6 +167,7 @@ def train_detector(
         warmup_epochs=float(opt_cfg["warmup_epochs"]),
         warmup_momentum=float(opt_cfg["warmup_momentum"]),
         warmup_bias_lr=float(opt_cfg["warmup_bias_lr"]),
+        nbs=int(opt_cfg.get("nbs", 64)),
         hsv_h=float(aug_cfg["hsv_h"]),
         hsv_s=float(aug_cfg["hsv_s"]),
         hsv_v=float(aug_cfg["hsv_v"]),
@@ -136,6 +181,7 @@ def train_detector(
         mosaic=float(aug_cfg["mosaic"]),
         mixup=float(aug_cfg["mixup"]),
         copy_paste=float(aug_cfg["copy_paste"]),
+        erasing=float(aug_cfg.get("erasing", 0.4)),
         box=float(loss_cfg["box"]),
         cls=float(loss_cfg["cls"]),
         dfl=float(loss_cfg["dfl"]),

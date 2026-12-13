@@ -54,3 +54,11 @@ Single source of truth for project development context, historical baselines, an
   - **Latency (RTX 3060 Laptop GPU, `batch=1`, `imgsz=640`, `warmup=10`):** `mean = 28.45 ms`, `p50 = 26.40 ms`, `p95 = 39.00 ms` (`35.15 FPS`).
   - **Key Failure Modes:** Severe small-object bottleneck (`AP_S = 6.76%` across 68.6% of GT), rare/thin classes (`bicycle` 3.99%, `awning-tricycle` 9.13%, `tricycle` 10.79% AP@0.5), and fine-grained confusions at `conf=0.25` (`van -> car`: 809, `motor -> bicycle`: 248, `pedestrian -> people`: 239, `people -> pedestrian`: 216).
 
+## D-008 (2026-12): Controlled Colab Pro Run Ladder (`R0/R1/R2`) & Traffic-Flow Evaluation Slices
+
+- **Context:** The end goal of the pipeline is UAV traffic-flow analysis via multi-object tracking (`VisDrone2019-VID-val`), while `AP_S = 6.76%` at `640px` showed severe small-object degradation. Comparing `YOLO11s` (NMS-based) against `YOLO26s` (NMS-free `end2end: True`) at `1280px` requires identical hyperparameters so any accuracy or latency delta isolates architecture differences rather than augmentation or schedule drift.
+- **Decision:**
+  - Keep all 10 VisDrone classes during training so rare classes and benchmark comparability are preserved, while reporting `traffic_vehicles` (`car, van, truck, bus, motor`) and `mot_5` (`pedestrian, car, van, truck, bus`) slices plus operating-point Precision/Recall/F1 (`conf = 0.10, 0.25, 0.50`) and per-stage latency (`preprocess`, `inference`, `postprocess`) in `det_metrics.py` / `evaluator.py`.
+  - Establish a 3-run controlled training ladder with `nbs=64`, `SGD` (`lr0=0.01`, `cos_lr=true`), `seed=42`, and `save_json=false`: `R0` (`configs/train/baseline_640.yaml`, `yolov8s @ 640`), `R1` (`configs/train/yolo11s_1280.yaml`, `yolo11s @ 1280`), and `R2` (`configs/train/yolo26s_1280.yaml`, `yolo26s @ 1280`), deferring `R3` (`yolo26s-p2`) until `R1` vs. `R2` results are compared.
+  - Add Drive-persistent training/resumption CLI flags (`--project`, `--name`, `--save-period`, `--resume`) and `notebooks/colab_train.ipynb` (tracked via `!notebooks/*.ipynb` in `.gitignore`).
+

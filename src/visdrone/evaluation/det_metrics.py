@@ -20,6 +20,9 @@ COCO_AREA_RANGES: dict[str, tuple[float, float]] = {
     "medium": (32.0**2, 96.0**2),
     "large": (96.0**2, float("inf")),
 }
+TRAFFIC_VEHICLE_CLASSES: tuple[str, ...] = ("car", "van", "truck", "bus", "motor")
+VISDRONE_MOT_CLASSES: tuple[str, ...] = ("pedestrian", "car", "van", "truck", "bus")
+DEFAULT_OPERATING_CONFS: tuple[float, ...] = (0.10, 0.25, 0.50)
 
 
 @dataclass(frozen=True)
@@ -526,6 +529,126 @@ def _round_or_none(value: float | None) -> float | None:
     return round(float(value), 6)
 
 
+def _pr_f1(tp: int, fp: int, fn: int) -> dict[str, Any]:
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "precision": round(precision, 6),
+        "recall": round(recall, 6),
+        "f1": round(f1, 6),
+    }
+
+
+def compute_operating_point_metrics(
+    gt_by_id: dict[str, ImageGroundTruth],
+    det_by_id: dict[str, ImageDetections],
+    class_names: list[str],
+    conf_thresh: float = 0.25,
+    iou_thresh: float = 0.5,
+    use_ignored_regions: bool = True,
+    ignore_ioa_thresh: float = 0.5,
+    subset_names: tuple[str, ...] = TRAFFIC_VEHICLE_CLASSES,
+) -> dict[str, Any]:
+    """Compute micro-averaged Precision/Recall/F1 at a single score operating point."""
+    nc = len(class_names)
+    subset_ids = {idx for idx, name in enumerate(class_names) if name in subset_names}
+
+    tp_all = fp_all = fn_all = 0
+    tp_sub = fp_sub = fn_sub = 0
+
+    for img_id, gt in gt_by_id.items():
+        det = det_by_id.get(img_id)
+        if det is not None and det.scores.size > 0:
+            keep = det.scores >= conf_thresh
+            all_boxes = det.boxes_xyxy[keep]
+            all_scores = det.scores[keep]
+            all_cls = det.class_ids[keep]
+        else:
+            all_boxes = np.zeros((0, 4), dtype=np.float64)
+            all_scores = np.zeros((0,), dtype=np.float64)
+            all_cls = np.zeros((0,), dtype=np.int64)
+
+        for cls_id in range(nc):
+            gt_boxes = gt.boxes_xyxy[gt.class_ids == cls_id]
+            cls_mask = all_cls == cls_id
+            pred_boxes = all_boxes[cls_mask]
+            pred_scores = all_scores[cls_mask]
+
+            n_gt = len(gt_boxes)
+            n_preds = len(pred_boxes)
+            matched = 0
+            tp_cls = 0
+            fp_cls = 0
+
+            if n_preds > 0:
+                order = np.argsort(-pred_scores, kind="mergesort")
+                pred_boxes = pred_boxes[order]
+
+                if use_ignored_regions and gt.ignored_xyxy.size > 0:
+                    ioa_mat = compute_ioa_matrix(pred_boxes, gt.ignored_xyxy)
+                    pred_in_ignored = np.max(ioa_mat, axis=1) >= ignore_ioa_thresh
+                else:
+                    pred_in_ignored = np.zeros((n_preds,), dtype=bool)
+
+                if n_gt > 0:
+                    iou_mat = compute_iou_matrix(pred_boxes, gt_boxes)
+                    gt_used = np.zeros((n_gt,), dtype=bool)
+                    for p_idx in range(n_preds):
+                        ious = iou_mat[p_idx]
+                        candidates = np.where((~gt_used) & (ious >= iou_thresh))[0]
+                        if candidates.size > 0:
+                            best_gt = int(candidates[np.argmax(ious[candidates])])
+                            gt_used[best_gt] = True
+                            tp_cls += 1
+                            matched += 1
+                        elif not pred_in_ignored[p_idx]:
+                            fp_cls += 1
+                else:
+                    fp_cls = int(np.sum(~pred_in_ignored))
+
+            fn_cls = n_gt - matched
+            tp_all += tp_cls
+            fp_all += fp_cls
+            fn_all += fn_cls
+            if cls_id in subset_ids:
+                tp_sub += tp_cls
+                fp_sub += fp_cls
+                fn_sub += fn_cls
+
+    return {
+        "conf_thresh": float(conf_thresh),
+        "iou_thresh": float(iou_thresh),
+        **_pr_f1(tp_all, fp_all, fn_all),
+        "traffic_vehicles": _pr_f1(tp_sub, fp_sub, fn_sub),
+    }
+
+
+def _summarize_class_subset(
+    class_names: list[str],
+    subset_names: tuple[str, ...],
+    per_class: dict[str, dict[str, Any]],
+    bucket_aps_50: dict[str, list[float]],
+    bucket_aps_50_95: dict[str, list[float]],
+    overall_recalls: list[float],
+) -> dict[str, Any]:
+    indices = [idx for idx, name in enumerate(class_names) if name in subset_names]
+    included = [class_names[idx] for idx in indices]
+    return {
+        "classes": included,
+        "mAP50": _round_or_none(_safe_nanmean([bucket_aps_50["all"][i] for i in indices])),
+        "mAP50_95": _round_or_none(_safe_nanmean([bucket_aps_50_95["all"][i] for i in indices])),
+        "AP_S": _round_or_none(_safe_nanmean([bucket_aps_50_95["small"][i] for i in indices])),
+        "AP_M": _round_or_none(_safe_nanmean([bucket_aps_50_95["medium"][i] for i in indices])),
+        "AP_L": _round_or_none(_safe_nanmean([bucket_aps_50_95["large"][i] for i in indices])),
+        "recall50": _round_or_none(_safe_nanmean([overall_recalls[i] for i in indices])),
+        "total_gt": sum(per_class[name]["gt_count"] for name in included),
+    }
+
+
 def evaluate_detections(
     gt_by_id: dict[str, ImageGroundTruth],
     det_by_id: dict[str, ImageDetections],
@@ -535,9 +658,11 @@ def evaluate_detections(
     ignore_ioa_thresh: float = 0.5,
     cm_conf: float = 0.25,
     cm_iou: float = 0.5,
+    operating_confs: tuple[float, ...] | list[float] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate object detections across overall, per-class, size buckets, and confusion matrix."""
+    """Evaluate object detections across overall, subsets, operating points, and confusion."""
     names = class_names or list(VisDroneConverter.CLASS_NAMES)
+    op_confs = tuple(DEFAULT_OPERATING_CONFS if operating_confs is None else operating_confs)
     nc = len(names)
     truncated = _truncate_detections(det_by_id, max_det=max_det)
 
@@ -606,8 +731,42 @@ def evaluate_detections(
         "num_classes": nc,
     }
 
+    subsets = {
+        "traffic_vehicles": _summarize_class_subset(
+            class_names=names,
+            subset_names=TRAFFIC_VEHICLE_CLASSES,
+            per_class=per_class,
+            bucket_aps_50=bucket_aps_50,
+            bucket_aps_50_95=bucket_aps_50_95,
+            overall_recalls=overall_recalls,
+        ),
+        "mot_5": _summarize_class_subset(
+            class_names=names,
+            subset_names=VISDRONE_MOT_CLASSES,
+            per_class=per_class,
+            bucket_aps_50=bucket_aps_50,
+            bucket_aps_50_95=bucket_aps_50_95,
+            overall_recalls=overall_recalls,
+        ),
+    }
+
+    operating_points = {
+        f"{conf_val:.2f}": compute_operating_point_metrics(
+            gt_by_id=gt_by_id,
+            det_by_id=truncated,
+            class_names=names,
+            conf_thresh=float(conf_val),
+            iou_thresh=cm_iou,
+            use_ignored_regions=use_ignored_regions,
+            ignore_ioa_thresh=ignore_ioa_thresh,
+        )
+        for conf_val in op_confs
+    }
+
     return {
         "overall": overall,
+        "subsets": subsets,
+        "operating_points": operating_points,
         "per_class": per_class,
         "confusion_matrix": cm,
         "settings": {
@@ -616,5 +775,6 @@ def evaluate_detections(
             "ignore_ioa_thresh": ignore_ioa_thresh,
             "cm_conf": cm_conf,
             "cm_iou": cm_iou,
+            "operating_confs": [float(c) for c in op_confs],
         },
     }

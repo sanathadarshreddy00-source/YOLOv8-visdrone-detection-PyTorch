@@ -93,6 +93,41 @@ def main() -> None:
         f"p95={latency['p95_ms']:.2f} ms | "
         f"FPS={latency['fps']:.1f}"
     )
+    stage_ms = latency.get("stage_ms")
+    if stage_ms:
+        print(
+            "Latency stages: "
+            f"preprocess={stage_ms.get('preprocess_ms', 0.0):.2f} ms | "
+            f"inference={stage_ms.get('inference_ms', 0.0):.2f} ms | "
+            f"postprocess={stage_ms.get('postprocess_ms', 0.0):.2f} ms"
+        )
+
+    subsets = report["metrics"].get("subsets", {})
+    if subsets:
+        print("\nApplication Slices:")
+        for label, key in (("Traffic vehicles (5-cls)", "traffic_vehicles"), ("MOT-5", "mot_5")):
+            sub = subsets.get(key)
+            if sub:
+                print(
+                    f"  {label:25s}: "
+                    f"mAP@0.5={_fmt_pct(sub['mAP50'])} | "
+                    f"mAP@0.5:0.95={_fmt_pct(sub['mAP50_95'])} | "
+                    f"AP_S={_fmt_pct(sub['AP_S'])} | "
+                    f"R@0.5={_fmt_pct(sub['recall50'])}"
+                )
+
+    operating_points = report["metrics"].get("operating_points", {})
+    if operating_points:
+        print("\nOperating Points (IoU=0.5):")
+        for conf_key, op in operating_points.items():
+            tv = op["traffic_vehicles"]
+            print(
+                f"  conf>={conf_key}: "
+                f"All(P={_fmt_pct(op['precision'])}, R={_fmt_pct(op['recall'])}, "
+                f"F1={_fmt_pct(op['f1'])}) | "
+                f"Traffic(P={_fmt_pct(tv['precision'])}, R={_fmt_pct(tv['recall'])}, "
+                f"F1={_fmt_pct(tv['f1'])})"
+            )
 
     if report["unmasked_summary"] is not None:
         unm = report["unmasked_summary"]

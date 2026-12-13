@@ -194,3 +194,45 @@ def test_load_yolo_ground_truth_roundtrip(tmp_path: Path) -> None:
     assert gt.class_ids.tolist() == [3]
     assert np.allclose(gt.boxes_xyxy, [[80.0, 40.0, 120.0, 60.0]])
     assert np.allclose(gt.ignored_xyxy, [[10.0, 10.0, 30.0, 40.0]])
+
+
+def test_traffic_subsets_and_operating_points() -> None:
+    # Two matched traffic classes (car=3, van=4) plus missed pedestrian (0).
+    gt = {
+        "img1": _make_gt(
+            "img1",
+            [[10, 10, 50, 50], [80, 80, 120, 120], [150, 150, 180, 190]],
+            [3, 4, 0],
+            ignored=[[300, 300, 360, 360]],
+        )
+    }
+    # Car TP (0.90), Van TP (0.85), low-conf FP car (0.12), FP inside ignored region (0.40).
+    det = {
+        "img1": _make_det(
+            "img1",
+            [[10, 10, 50, 50], [80, 80, 120, 120], [210, 210, 240, 240], [310, 310, 350, 350]],
+            [0.90, 0.85, 0.12, 0.40],
+            [3, 4, 3, 3],
+        )
+    }
+
+    res = evaluate_detections(gt, det, use_ignored_regions=True)
+    traffic = res["subsets"]["traffic_vehicles"]
+    mot5 = res["subsets"]["mot_5"]
+
+    assert traffic["mAP50"] == pytest.approx(1.0)
+    assert mot5["mAP50"] == pytest.approx(2.0 / 3.0, abs=0.02)
+    assert traffic["total_gt"] == 2
+    assert mot5["total_gt"] == 3
+
+    op_low = res["operating_points"]["0.10"]
+    op_mid = res["operating_points"]["0.25"]
+    assert op_low["tp"] == 2
+    assert op_low["fp"] == 1
+    assert op_low["fn"] == 1
+    assert op_mid["tp"] == 2
+    assert op_mid["fp"] == 0
+    assert op_mid["fn"] == 1
+    assert op_mid["traffic_vehicles"]["precision"] == pytest.approx(1.0)
+    assert op_mid["traffic_vehicles"]["recall"] == pytest.approx(1.0)
+    assert op_mid["traffic_vehicles"]["f1"] == pytest.approx(1.0)

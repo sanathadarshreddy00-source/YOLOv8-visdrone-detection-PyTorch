@@ -14,6 +14,7 @@ use_ignored_regions: true
 ignore_ioa_thresh: 0.5
 cm_conf: 0.25
 cm_iou: 0.5
+operating_confs: [0.1, 0.25, 0.5]
 
 tiling:
   enabled: false
