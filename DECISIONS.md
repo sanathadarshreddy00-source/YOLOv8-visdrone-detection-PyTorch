@@ -62,3 +62,11 @@ Single source of truth for project development context, historical baselines, an
   - Establish a 3-run controlled training ladder with `nbs=64`, `SGD` (`lr0=0.01`, `cos_lr=true`), `seed=42`, and `save_json=false`: `R0` (`configs/train/baseline_640.yaml`, `yolov8s @ 640`), `R1` (`configs/train/yolo11s_1280.yaml`, `yolo11s @ 1280`), and `R2` (`configs/train/yolo26s_1280.yaml`, `yolo26s @ 1280`), deferring `R3` (`yolo26s-p2`) until `R1` vs. `R2` results are compared.
   - Add Drive-persistent training/resumption CLI flags (`--project`, `--name`, `--save-period`, `--resume`) and `notebooks/colab_train.ipynb` (tracked via `!notebooks/*.ipynb` in `.gitignore`).
 
+## D-009 (2026-12): Tiled SAHI Inference (`WBF` Cluster-Mean & Full-Frame Pass) and Run Comparison
+
+- **Context:** Distant VisDrone objects (`<32² px`) lose spatial detail even at `imgsz=1280`, whereas naive sliding-window slicing cuts large vehicles (buses, trucks) across tile borders and standard multi-model WBF attenuates non-overlapping scores by dividing by total model/tile count.
+- **Decision:**
+  - Implement single-model overlapping tile slicing and pure-NumPy `wbf` / `nms` fusion (`src/visdrone/inference/tiling.py`) wired into `evaluate_detector` and `scripts/03_evaluate.py --tiled`.
+  - Default `include_full_frame: true` alongside tile crops so large vehicles spanning tile seams keep whole-object context, and calibrate WBF cluster scores as `sum(w_i * s_i) / sum(w_i)` over contributing detections (plus optional `ios_thresh` containment filtering) so non-overlapping single-tile detections retain calibrated scores across `conf=0.10/0.25/0.50` operating points.
+  - Add `src/visdrone/evaluation/compare.py` and `scripts/05_compare_runs.py` to tabulate saved `metrics.json` reports side by side across native and tiled modes.
+

@@ -41,14 +41,15 @@ export VISDRONE_DATA_ROOT="/content/drive/MyDrive/datasets/VisDrone2019"
 - `src/visdrone/` — installable Python library:
   - `data/` — `VisDroneConverter` (YOLO conversion + ignored-region JSON sidecars) and `split.py` (sequence-grouped splitting + overlap verification).
   - `training/` — config-faithful Ultralytics trainer logging git commit and split SHA-256 hashes.
-  - `evaluation/` — detector validation and deterministic sample prediction plotting.
-  - `inference/` — video and VisDrone image-sequence inference + MP4 compilation.
+  - `evaluation/` — detector validation (`det_metrics.py`, `evaluator.py`), traffic/MOT slices, and Markdown run comparison (`compare.py`).
+  - `inference/` — SAHI tiled WBF/NMS inference (`tiling.py`) and video/VisDrone sequence inference (`video_runner.py`).
   - `utils/` — `paths.py`, `logging.py`, `reproducibility.py`, `visualization.py`.
 - `scripts/` — thin CLI entry points:
   - `01_prepare_data.py` — convert `DET-train` (6,471), `DET-val` (548), & `DET-test-dev` (1,610), verify zero sequence leakage, save `splits/` & `ignored_regions/`.
   - `02_train.py` — train detector from YAML config.
-  - `03_evaluate.py` — evaluate checkpoint on `val` or held-out `test_dev`.
+  - `03_evaluate.py` — evaluate checkpoint on `val` or held-out `test_dev` (supports `--tiled`).
   - `04_video_inference.py` — run inference on videos or `VisDrone2019-VID-val/sequences`.
+  - `05_compare_runs.py` — compare saved `metrics.json` evaluation reports side by side.
 - `tests/` — `pytest` unit, dataset-integrity, and Ultralytics integration tests.
 - `splits/` — deterministic split lists (`det_train.txt`, `det_val.txt`, `det_test_dev.txt`, `split_manifest.json`). Note: the official `VisDrone2019-DET` benchmark split (`6,471` train / `548` val / `1,610` test-dev) has **0** sequence overlap on held-out `test_dev` and logs the upstream 24-sequence (`28 / 548 = 5.1%`) `DET-train` vs. `DET-val` overlap in `split_manifest.json`; setting `data.use_external_val: false` switches to a strict 0-overlap sequence-grouped split of `DET-train`.
 - `tools/` — path smoke-check utility (`check_paths.py`).

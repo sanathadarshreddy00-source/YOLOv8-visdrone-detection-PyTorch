@@ -1,5 +1,12 @@
 """Evaluation modules for VisDrone detection and tracking."""
 
+from .compare import (
+    discover_eval_reports,
+    extract_run_row,
+    format_comparison_markdown,
+    load_eval_report,
+    sort_run_rows,
+)
 from .det_metrics import (
     DEFAULT_OPERATING_CONFS,
     TRAFFIC_VEHICLE_CLASSES,
@@ -20,7 +27,12 @@ __all__ = [
     "ImageGroundTruth",
     "collect_ultralytics_predictions",
     "compute_operating_point_metrics",
+    "discover_eval_reports",
     "evaluate_detections",
     "evaluate_detector",
+    "extract_run_row",
+    "format_comparison_markdown",
+    "load_eval_report",
     "load_yolo_ground_truth",
+    "sort_run_rows",
 ]

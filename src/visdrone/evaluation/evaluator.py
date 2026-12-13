@@ -6,6 +6,7 @@ import json
 import os
 import random
 import time
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from visdrone.evaluation.det_metrics import (
     evaluate_detections,
     load_yolo_ground_truth,
 )
+from visdrone.inference.tiling import collect_tiled_predictions, tiling_config_from_dict
 from visdrone.utils import paths
 from visdrone.utils.logging import get_git_commit_hash
 from visdrone.utils.reproducibility import set_seed
@@ -180,6 +182,11 @@ def evaluate_detector(
     visualize: bool = False,
     compare_ultralytics: bool = False,
     use_ignored_regions: bool | None = None,
+    tiled: bool | None = None,
+    slice_size: int | None = None,
+    overlap_ratio: float | None = None,
+    fusion: str | None = None,
+    include_full_frame: bool | None = None,
 ) -> dict[str, Any]:
     """Evaluate a YOLO checkpoint with COCO size buckets, ignored-region masking, and latency."""
     from ultralytics import YOLO
@@ -215,6 +222,19 @@ def evaluate_detector(
     cm_conf = float(config.get("cm_conf", 0.25))
     cm_iou = float(config.get("cm_iou", 0.5))
     warmup_images = int(config.get("warmup_images", 10))
+    base_tiling = tiling_config_from_dict(config.get("tiling"))
+    tiling_cfg = replace(
+        base_tiling,
+        enabled=base_tiling.enabled if tiled is None else bool(tiled),
+        slice_size=base_tiling.slice_size if slice_size is None else int(slice_size),
+        overlap_ratio=base_tiling.overlap_ratio if overlap_ratio is None else float(overlap_ratio),
+        fusion=base_tiling.fusion if fusion is None else str(fusion).lower(),
+        include_full_frame=(
+            base_tiling.include_full_frame
+            if include_full_frame is None
+            else bool(include_full_frame)
+        ),
+    )
 
     split_images_dir = paths.DATASET / "images" / split_subdir
     image_paths = sorted(
@@ -232,15 +252,27 @@ def evaluate_detector(
     )
 
     model = YOLO(str(resolved_weights))
-    det_by_id, latency_stats = collect_ultralytics_predictions(
-        model=model,
-        image_paths=image_paths,
-        imgsz=eval_imgsz,
-        conf=conf_threshold,
-        iou=eval_iou,
-        max_det=eval_max_det,
-        warmup_images=warmup_images,
-    )
+    if tiling_cfg.enabled:
+        det_by_id, latency_stats = collect_tiled_predictions(
+            model=model,
+            image_paths=image_paths,
+            tiling_cfg=tiling_cfg,
+            imgsz=eval_imgsz,
+            conf=conf_threshold,
+            iou=eval_iou,
+            max_det=eval_max_det,
+            warmup_images=warmup_images,
+        )
+    else:
+        det_by_id, latency_stats = collect_ultralytics_predictions(
+            model=model,
+            image_paths=image_paths,
+            imgsz=eval_imgsz,
+            conf=conf_threshold,
+            iou=eval_iou,
+            max_det=eval_max_det,
+            warmup_images=warmup_images,
+        )
 
     metrics = evaluate_detections(
         gt_by_id=gt_by_id,
@@ -313,8 +345,9 @@ def evaluate_detector(
                 verbose=False,
             )
 
+    mode_suffix = "_tiled" if tiling_cfg.enabled else ""
     run_tag = (
-        f"{resolved_weights.parent.parent.name}_{split_subdir}_"
+        f"{resolved_weights.parent.parent.name}_{split_subdir}{mode_suffix}_"
         f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     )
     report_dir = paths.RUNS_PROJECT / "eval" / run_tag
@@ -337,6 +370,7 @@ def evaluate_detector(
             "ignore_ioa_thresh": ignore_ioa_thresh,
             "cm_conf": cm_conf,
             "cm_iou": cm_iou,
+            "tiling": asdict(tiling_cfg),
         },
         "latency": latency_stats,
         "metrics": metrics,

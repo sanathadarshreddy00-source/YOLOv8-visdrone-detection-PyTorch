@@ -39,6 +39,34 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable VisDrone ignored-region FP masking.",
     )
+    parser.add_argument(
+        "--tiled",
+        action="store_true",
+        help="Enable SAHI-style overlapping tiled inference with WBF/NMS fusion.",
+    )
+    parser.add_argument(
+        "--slice-size",
+        type=int,
+        default=None,
+        help="Override square tile crop size in pixels (default from eval config).",
+    )
+    parser.add_argument(
+        "--overlap",
+        type=float,
+        default=None,
+        help="Override fractional tile overlap in [0.0, 1.0).",
+    )
+    parser.add_argument(
+        "--fusion",
+        choices=["wbf", "nms"],
+        default=None,
+        help="Box merging strategy for tiled inference (wbf or nms).",
+    )
+    parser.add_argument(
+        "--no-full-frame",
+        action="store_true",
+        help="Disable the extra full-frame pass during tiled inference.",
+    )
     return parser.parse_args()
 
 
@@ -59,6 +87,11 @@ def main() -> None:
         visualize=args.visualize,
         compare_ultralytics=args.compare_ultralytics,
         use_ignored_regions=False if args.no_ignored_mask else None,
+        tiled=True if args.tiled else None,
+        slice_size=args.slice_size,
+        overlap_ratio=args.overlap,
+        fusion=args.fusion,
+        include_full_frame=False if args.no_full_frame else None,
     )
 
     overall = report["metrics"]["overall"]
@@ -68,6 +101,16 @@ def main() -> None:
 
     print(f"\nEvaluation Report ({report['split']}, imgsz={report['config']['imgsz']})")
     print(f"Weights: {report['weights']}")
+    tiling_cfg = report["config"].get("tiling", {})
+    if tiling_cfg.get("enabled"):
+        print(
+            "Tiling: "
+            f"slice={tiling_cfg['slice_size']}px | "
+            f"overlap={tiling_cfg['overlap_ratio']:.2f} | "
+            f"fusion={tiling_cfg['fusion'].upper()} (iou={tiling_cfg['fusion_iou']:.2f}) | "
+            f"full_frame={tiling_cfg['include_full_frame']} | "
+            f"avg_tiles={latency.get('avg_tiles_per_image', 'n/a')}"
+        )
     print("-" * 64)
     print(
         f"Overall: mAP@0.5={_fmt_pct(overall['mAP50'])} | "
