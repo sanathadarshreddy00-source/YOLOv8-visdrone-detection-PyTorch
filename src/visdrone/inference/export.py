@@ -12,7 +12,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 import yaml
 
@@ -310,6 +309,8 @@ def letterbox_image(
     pad_value: int = 114,
 ) -> tuple[np.ndarray, float, tuple[int, int]]:
     """Resize and pad a BGR image identically to Ultralytics ``LetterBox(auto=False)``."""
+    import cv2
+
     orig_h, orig_w = image_bgr.shape[:2]
     ratio = min(float(target_size) / orig_h, float(target_size) / orig_w)
     new_unpad = (round(orig_w * ratio), round(orig_h * ratio))
@@ -342,6 +343,8 @@ def preprocess_bgr_to_nchw(
     target_size: int = 1280,
 ) -> tuple[np.ndarray, float, tuple[int, int]]:
     """Letterbox BGR image and convert to contiguous float32 NCHW ``[0, 1]`` RGB tensor."""
+    import cv2
+
     padded, ratio, pad = letterbox_image(image_bgr, target_size=target_size)
     rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
     chw = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32) / 255.0
@@ -462,6 +465,7 @@ def evaluate_onnx_model(
     provider: str = "cuda",
 ) -> dict[str, Any]:
     """Evaluate a static ONNX YOLO model with ONNX Runtime + ``det_metrics.py`` parity."""
+    import cv2
     import onnxruntime as ort
     import torch
 
