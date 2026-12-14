@@ -14,7 +14,7 @@ Real-time (`>= 30 FPS` on an NVIDIA RTX 3060 6 GB edge GPU) aerial perception pi
 
 ## Detection & Edge Runtime Benchmarks (`VisDrone2019-DET-val`, RTX 3060)
 
-Evaluated uniformly on official `VisDrone2019-DET-val` (`548` images, `38,759` GT boxes, official VisDrone ignored-region FP masking, COCO 101-pt AP, `batch=1`, `conf=0.001`, `iou=0.7`, `max_det=500`, `warmup=10` on `NVIDIA GeForce RTX 3060 Laptop GPU`). Held-out `DET-test-dev` (`1,610` images, `0` sequence overlap) remains strictly locked for final reporting.
+Evaluated uniformly on official `VisDrone2019-DET-val` (`548` images, `38,759` GT boxes, official VisDrone ignored-region FP masking, COCO 101-pt AP, `batch=1`, `conf=0.001`, `iou=0.7`, `max_det=500`, `warmup=10` on `NVIDIA GeForce RTX 3060 Laptop GPU`). The locked post-freeze evaluation on held-out `DET-test-dev` (`1,610` images, `0` sequence overlap) is reported immediately below.
 
 | Model | Mode | imgsz | Engine MB | mAP@0.5 | mAP@0.5:0.95 | AP_S | Traffic mAP@0.5 | MOT-5 mAP@0.5 | Mean ms | p95 ms | FPS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -32,13 +32,25 @@ Evaluated uniformly on official `VisDrone2019-DET-val` (`548` images, `38,759` G
 
 - **Selected MOT Front-End (`R2` `yolo26s` e2e `trt-fp16`):** Achieves virtually lossless parity vs. ONNX FP32 (`-0.05` mAP@0.5, `-0.01` mAP@0.5:0.95) and TRT FP32 (`-0.03` mAP@0.5) at **51.5 FPS (`19.42 ms` mean: `5.79 ms` preprocess + `13.59 ms` inference + `0.04 ms` postprocess)** — `2.04×` faster than PyTorch (`25.2 FPS`) and leaving ~`13.9 ms` per frame inside a `30 FPS` (`33.3 ms`) MOT + CMC budget while leading on dense crowds (`pedestrian`/`people`) and `MOT-5` (`67.71%`).
 
+### Held-Out `VisDrone2019-DET-test-dev` Result (Locked, 0 Sequence Overlap)
+
+Single post-freeze evaluation of `r2_yolo26s_e2e_1280_fp16.engine` across all `1,610` unseen `DET-test-dev` images (`75,101` GT boxes: `50,836` small, `21,856` medium, `2,409` large; `0` sequence overlap with `DET-train`):
+
+| Split | Images / GT | mAP@0.5 | mAP@0.5:0.95 | AP_S | AP_M | AP_L | Traffic mAP@0.5 | MOT-5 mAP@0.5 | F1@0.25 | Mean ms | p95 ms | FPS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `DET-val` | 548 / 38,759 | 56.09% | 34.83% | 26.37% | 46.05% | 60.19% | 66.88% | 67.71% | 70.03% | 19.42 | 20.00 | 51.5 |
+| **`DET-test-dev` (Locked)** | 1,610 / 75,101 | **45.70%** | **26.97%** | **16.90%** | **37.75%** | **49.62%** | **59.18%** | **59.10%** | **62.77%** | **20.26** | **24.33** | **49.4** |
+| **Generalization Delta (`test-dev` − `val`)** | — | -10.39 pts | -7.86 pts | -9.47 pts | -8.30 pts | -10.57 pts | -7.70 pts | -8.61 pts | -7.26 pts | +0.84 ms | +4.33 ms | -2.1 |
+
+- **Tracking-slice highlights on `DET-test-dev`:** `car` `82.81%`, `bus` `64.43%`, `truck` `52.44%`, `motor` `48.17%`, `van` `48.06%`, `pedestrian` `47.78%` AP@0.5 (`Traffic` `mAP@0.5:0.95 = 38.13%`, `F1@0.25 = 71.07%`), sustaining **49.4 FPS** (`pre=5.86 ms`, `infer=14.37 ms`, `post=0.03 ms`).
+
 ### Limitations & Recorded Failure Modes
 
 - **Tiny & rare objects:** Small boxes (`<32² px`, `68.6%` of GT) remain the primary accuracy bottleneck (`AP_S = 26.37%`), alongside rare classes (`awning-tricycle`, `bicycle`) and fine-grained swaps (`van -> car`, `pedestrian <-> people`).
 - **Naive PTQ INT8 (`EntropyCalibrator2`, 300 `DET-train` frames):** Collapsed accuracy across all three `1280px` graphs (`-11.8` to `-15.7` pts mAP@0.5) for only `+3–6 FPS` over FP16; viable INT8 here requires QAT or ModelOpt selective Q/DQ layer exclusion.
 - **SAHI tiled inference (`640px`, `avg_tiles = 6.19`):** Boosted raw `Recall@0.5` (`70.15% -> 75.37%`) but reduced AP (`53.67% -> 52.38%`) from seam clipping and WBF score averaging at `3.9 FPS` — ruled out for real-time MOT.
 - **v1 prototype failure mode (`runs/detect/yolov8s_20260224_1745502/`):** The earlier `640px` `yolov8s` baseline trained on a random 80/20 frame split of the `1,610`-image `DET-test-dev` subset (`99.1%` sequence overlap between train and val), inflating its recorded val mAP@0.5 to `36.35%`; on unseen `DET-val` it dropped to `23.48%` (`6.76%` `AP_S`).
-- **Upstream `DET-val` overlap audit:** Official `VisDrone2019-DET-val` shares 24 flight sequences (`28 / 548 = 5.1%`) with `DET-train` (logged in `splits/split_manifest.json`); setting `data.use_external_val: false` switches to a strict 0-overlap sequence-grouped split, and `DET-test-dev` (`0` overlap) stays held out.
+- **Upstream `DET-val` overlap audit:** Official `VisDrone2019-DET-val` shares 24 flight sequences (`28 / 548 = 5.1%`) with `DET-train` (logged in `splits/split_manifest.json`); setting `data.use_external_val: false` switches to a strict 0-overlap sequence-grouped split. Held-out `DET-test-dev` has `0` overlap and was evaluated once post-freeze (`45.70%` mAP@0.5, `-10.39` pts vs. `DET-val`).
 
 ---
 
@@ -122,7 +134,7 @@ cpp\build\Release\visdrone_benchmark_cli.exe --engine runs\detect\exports\r2_yol
 
 ## Next Milestone
 
-- Implement C++17 ByteTrack/Kalman Multi-Object Tracking paired with sparse optical-flow Camera Motion Compensation (`visdrone_track_cli`), quantitatively evaluated on `VisDrone2019-VID-val` (`HOTA`, `MOTA`, `IDF1`, ID switches) with an explicit CMC on/off ablation, plus locked `DET-test-dev` evaluation of `r2_yolo26s_e2e_1280_fp16.engine`.
+- Implement C++17 ByteTrack/Kalman Multi-Object Tracking paired with sparse optical-flow Camera Motion Compensation (`visdrone_track_cli`) on the frozen `r2_yolo26s_e2e_1280_fp16.engine`, quantitatively evaluated on `VisDrone2019-VID-val` (`HOTA`, `MOTA`, `IDF1`, ID switches) with an explicit CMC on/off ablation.
 
 ## References
 

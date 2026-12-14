@@ -109,3 +109,14 @@ Single source of truth for project development context, historical baselines, an
   2. Comparing `r2_yolo26s_e2e` (`40.45%`), `r2_yolo26s_raw` (`40.43%`), and `r1_yolo11s` (`41.16%`) proves that naive full-graph `EntropyCalibrator2` PTQ degrades **all three** `1280px` graphs similarly (`-11.8` to `-15.7 pts` mAP@0.5, `-8.8` to `-10.9 pts` mAP@0.5:0.95) for only `+3–6 FPS` over FP16; recovering INT8 accuracy on dense tiny-object VisDrone features would require Quantization-Aware Training (QAT) or ModelOpt sensitivity-based Q/DQ layer exclusion.
   3. Held-out `DET-test-dev` (`splits/det_test_dev.txt`) remains untouched until final locked evaluation is explicitly approved.
 
+## D-013: Locked Held-Out `DET-test-dev` Final Evaluation (`r2_yolo26s_e2e_1280_fp16.engine`)
+
+- **Context:** After freezing the detector at `r2_yolo26s_e2e_1280_fp16.engine` (`D-012`), ran the single locked post-freeze evaluation across all `1,610` images (`75,101` GT boxes: `50,836` small, `21,856` medium, `2,409` large) of `VisDrone2019-DET-test-dev` (`test_dev_sequence_overlaps = 0` against `DET-train`), with official VisDrone ignored-region FP masking, `imgsz=1280`, `conf=0.001`, `iou=0.7`, `max_det=500`, `warmup=10`, `batch=1` on `NVIDIA GeForce RTX 3060 Laptop GPU`.
+- **Recorded `DET-test-dev` Metrics (`metrics.json`):**
+  - **Overall:** `mAP@0.5 = 45.70%`, `mAP@0.5:0.95 = 26.97%`, `AP_S = 16.90%`, `AP_M = 37.75%`, `AP_L = 49.62%`, `recall@0.5 = 75.67%`, `F1@0.25 = 62.77%` (`P=72.34%`, `R=55.44%`).
+  - **Tracking / Traffic Slices:** `Traffic` (`5` vehicle classes, `45,288` GT): `mAP@0.5 = 59.18%`, `mAP@0.5:0.95 = 38.13%`, `F1@0.25 = 71.07%`; `MOT-5` (`60,449` GT): `mAP@0.5 = 59.10%`, `mAP@0.5:0.95 = 37.99%`.
+  - **Per-Class `AP@0.5` (`AP@0.5:0.95`):** `car` `82.81%` (`53.60%`), `bus` `64.43%` (`46.86%`), `truck` `52.44%` (`35.40%`), `motor` `48.17%` (`21.33%`), `van` `48.06%` (`33.45%`), `pedestrian` `47.78%` (`20.64%`), `people` `30.62%` (`11.89%`), `tricycle` `29.36%` (`16.96%`), `awning-tricycle` `29.22%` (`18.22%`), `bicycle` `24.11%` (`11.38%`).
+  - **Latency (RTX 3060, `1,610` frames):** `mean = 20.26 ms` (`p50 = 19.65 ms`, `p95 = 24.33 ms`, **`49.35 FPS`**; `pre=5.86, infer=14.37, post=0.03 ms`).
+- **Generalization Assessment:** Relative to `DET-val` (`56.09%` / `34.83%` / `26.37%` `AP_S`), `DET-test-dev` drops `-10.39` pts `mAP@0.5`, `-7.86` pts `mAP@0.5:0.95`, and `-9.47` pts `AP_S` (`Traffic -7.70` pts, `MOT-5 -8.61` pts), consistent with published VisDrone `val` → `test-dev` hardness gaps and removing the upstream `5.1%` `DET-val` sequence overlap. Dominant `conf=0.25` confusions remain `van -> car` (`2,068`), `car -> van` (`1,005`), `people -> pedestrian` (`350`), `bicycle -> motor` (`306`), and `bus -> truck` (`267`).
+- **Decision:** Keep `r2_yolo26s_e2e_1280_fp16.engine` locked with zero tuning on `DET-test-dev` and proceed to Sprint 4 C++17 MOT + Optical-Flow CMC on `VisDrone2019-VID-val`.
+
