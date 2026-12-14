@@ -1,0 +1,32 @@
+export:
+  imgsz: 1280
+  batch_size: 1
+  opset: 17
+  simplify: true
+  dynamic: false
+  output_dir: "runs/detect/exports"
+
+calibration:
+  split: "train"
+  num_images: 300
+  seed: 42
+  list_path: "splits/int8_calib_train.txt"
+  manifest_path: "splits/int8_calib_manifest.json"
+
+tensorrt:
+  workspace_mb: 2048
+  precisions: ["fp32", "fp16", "int8"]
+  warmup_iters: 20
+  benchmark_iters: 100
+  conf_thresh: 0.001
+  iou_thresh: 0.7
+  max_det: 500
+
+tracker:
+  high_conf: 0.50
+  low_conf: 0.10
+  match_iou: 0.30
+  max_age: 30
+  min_hits: 3
+  cmc_enabled: true
+  cmc_method: "sparse_optflow_affine"

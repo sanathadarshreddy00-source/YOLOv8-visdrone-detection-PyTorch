@@ -36,13 +36,14 @@ export VISDRONE_DATA_ROOT="/content/drive/MyDrive/datasets/VisDrone2019"
   - `visdrone.yaml` — path-relative Ultralytics dataset template (materialized to `configs/visdrone_runtime.yaml` at runtime).
   - `train/` — explicit training configs (`baseline_640.yaml`, `yolo11s_1280.yaml`, `yolo26s_1280.yaml`, no silent `optimizer="auto"` overrides).
   - `eval/default.yaml` — evaluation, operating-point confidence, and visualization settings.
+  - `trt_mot.yaml` — ONNX export, `DET-train` INT8 calibration, TensorRT, and tracker/CMC settings.
 - `notebooks/`
   - `colab_train.ipynb` — reproducible Colab Pro training & validation runner (`R0`/`R1`/`R2`) with Google Drive checkpoint persistence.
 - `src/visdrone/` — installable Python library:
   - `data/` — `VisDroneConverter` (YOLO conversion + ignored-region JSON sidecars) and `split.py` (sequence-grouped splitting + overlap verification).
   - `training/` — config-faithful Ultralytics trainer logging git commit and split SHA-256 hashes.
   - `evaluation/` — detector validation (`det_metrics.py`, `evaluator.py`), traffic/MOT slices, and Markdown run comparison (`compare.py`).
-  - `inference/` — SAHI tiled WBF/NMS inference (`tiling.py`) and video/VisDrone sequence inference (`video_runner.py`).
+  - `inference/` — SAHI tiled WBF/NMS inference (`tiling.py`), ONNX export & parity checks (`export.py`), and video/VisDrone sequence inference (`video_runner.py`).
   - `utils/` — `paths.py`, `logging.py`, `reproducibility.py`, `visualization.py`.
 - `scripts/` — thin CLI entry points:
   - `01_prepare_data.py` — convert `DET-train` (6,471), `DET-val` (548), & `DET-test-dev` (1,610), verify zero sequence leakage, save `splits/` & `ignored_regions/`.
@@ -50,6 +51,7 @@ export VISDRONE_DATA_ROOT="/content/drive/MyDrive/datasets/VisDrone2019"
   - `03_evaluate.py` — evaluate checkpoint on `val` or held-out `test_dev` (supports `--tiled`).
   - `04_video_inference.py` — run inference on videos or `VisDrone2019-VID-val/sequences`.
   - `05_compare_runs.py` — compare saved `metrics.json` evaluation reports side by side.
+  - `06_export_onnx.py` — export checkpoints to static ONNX, sample INT8 calibration list, and evaluate ONNX Runtime parity.
 - `tests/` — `pytest` unit, dataset-integrity, and Ultralytics integration tests.
 - `splits/` — deterministic split lists (`det_train.txt`, `det_val.txt`, `det_test_dev.txt`, `split_manifest.json`). Note: the official `VisDrone2019-DET` benchmark split (`6,471` train / `548` val / `1,610` test-dev) has **0** sequence overlap on held-out `test_dev` and logs the upstream 24-sequence (`28 / 548 = 5.1%`) `DET-train` vs. `DET-val` overlap in `split_manifest.json`; setting `data.use_external_val: false` switches to a strict 0-overlap sequence-grouped split of `DET-train`.
 - `tools/` — path smoke-check utility (`check_paths.py`).

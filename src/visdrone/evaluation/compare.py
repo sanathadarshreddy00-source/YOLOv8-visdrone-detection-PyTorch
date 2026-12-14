@@ -31,6 +31,11 @@ def load_eval_report(path: Path | str) -> dict[str, Any]:
 
 
 def _format_mode(config: dict[str, Any]) -> str:
+    runtime = config.get("runtime")
+    if runtime == "onnxruntime":
+        prov = str(config.get("provider", "cpu")).lower()
+        tag = "cuda" if "cuda" in prov else "cpu"
+        return f"onnx-{tag}"
     tiling = config.get("tiling")
     if isinstance(tiling, dict) and tiling.get("enabled"):
         fusion = str(tiling.get("fusion", "wbf")).lower()

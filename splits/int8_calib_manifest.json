@@ -1,0 +1,10 @@
+{
+  "timestamp": "2026-12-14T08:48:47.375562",
+  "split": "train",
+  "num_images": 300,
+  "unique_sequences": 208,
+  "seed": 42,
+  "list_path": "E:\\Projects\\2026-02_yolov8-visdrone-detection\\splits\\int8_calib_train.txt",
+  "sha256": "b24de1facd87d0a68bfda8a527b6a2db1566f907c9b9876b7e3bb43a11ce7918",
+  "forbidden_overlap": 0
+}

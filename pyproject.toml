@@ -25,6 +25,11 @@ dev = [
     "pytest>=7.4",
     "ruff>=0.4",
 ]
+export = [
+    "onnx>=1.16",
+    "onnxslim>=0.1.31",
+    "onnxruntime-gpu>=1.19",
+]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

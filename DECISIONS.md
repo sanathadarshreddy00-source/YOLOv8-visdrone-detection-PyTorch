@@ -81,3 +81,15 @@ Single source of truth for project development context, historical baselines, an
   - Select **`R2` (`yolo26s @ 1280px`)** as the primary detector candidate (`+0.50 pts` mAP@0.5, `+0.40 pts` mAP@0.5:0.95, `+1.46 pts` F1@0.10 for dense crowds/ByteTrack low-score recovery, faster RTX 3060 mean latency, and NMS-free TensorRT graph), while retaining **`R1` (`yolo11s @ 1280px`)** as the NMS baseline for Sprint 3 TensorRT FP32/FP16/INT8 parity & latency comparison.
   - Use **native `1280px`** (not tiled WBF) for real-time UAV MOT (`25.2 FPS` PyTorch vs. `3.9 FPS` tiled); defer `R3` (`yolo26s-p2`) until Sprint 4 MOT error analysis shows whether tiny-object misses actually bottleneck track stability. Keep `DET-test-dev` strictly held out until final Sprint 3/4 evaluation.
 
+## D-011 (2026-12): Deterministic ONNX Export Contracts (`YOLO26s` Dual Heads), Calibration Sampling, and ORT Parity
+
+- **Context:** Preparing Sprint 3 C++17 TensorRT inference exposed an Ultralytics export subtlety (`ultralytics==8.4.230` `exporter.py:813`): `model.export(format="onnx")` with default `nms=None` disables `model.end2end` on `YOLO26s` and exports the `one2many` auxiliary head (`(1, 14, 33600)` requiring NMS), whereas passing explicit `nms=False` preserves the `one2one` NMS-free head (`(1, 1000, 6)`), matching Colab training validation (`56.12%` mAP@0.5).
+- **Decision:**
+  - Create `configs/trt_mot.yaml`, `src/visdrone/inference/export.py` (Ultralytics-parity `LetterBox(auto=False)` + dual `yolo_end2end` / `yolo_raw_nms` decoders), and `scripts/06_export_onnx.py` with explicit `--nms-free`.
+  - Generate `splits/int8_calib_train.txt` (`300` frames stratified round-robin across all `208` `DET-train` sequences, `seed=42`, `0` overlap with `val`/`test_dev`, hashed in `splits/int8_calib_manifest.json`).
+  - Export and verify all 3 static FP32 opset-17 `1×3×1280×1280` ONNX models on `DET-val` (`CUDAExecutionProvider`, RTX 3060 Laptop GPU):
+    - `r2_yolo26s_e2e_1280.onnx` (`38.69 MB`, `yolo_end2end`, `[1, 1000, 6]`): **`mAP@0.5 = 56.14%`**, `mAP@0.5:0.95 = 34.84%`, `AP_S = 26.39%`, `Traffic mAP@0.5 = 66.94%`, `MOT-5 mAP@0.5 = 67.75%`, `F1@0.25 = 70.05%`, `mean = 66.09 ms` (`post = 0.24 ms`).
+    - `r2_yolo26s_1280.onnx` (`38.67 MB`, `yolo_raw_nms` `one2many`, `[1, 14, 33600]`): **`mAP@0.5 = 54.02%`**, `mAP@0.5:0.95 = 33.74%`, `AP_S = 25.02%`, `Traffic = 64.23%`, `F1@0.25 = 71.32%` (`+0.35 pts` over PyTorch `one2many` `53.67%`).
+    - `r1_yolo11s_1280.onnx` (`38.45 MB`, `yolo_raw_nms`, `[1, 14, 33600]`): **`mAP@0.5 = 52.94%`**, `mAP@0.5:0.95 = 32.90%`, `AP_S = 24.48%`, `Traffic = 63.49%`, `F1@0.25 = 70.54%` (`-0.23 pts` vs PyTorch `53.17%`).
+  - Advance both `R2` (`one2one` e2e and `one2many` raw) and `R1` ONNX graphs into Step 3.2 C++17 TensorRT (`FP32`/`FP16`/`INT8`) because static INT8 calibration can degrade end-to-end TopK/class-index heads more than raw anchor grids.
+
