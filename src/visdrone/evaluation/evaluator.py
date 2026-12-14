@@ -381,3 +381,113 @@ def evaluate_detector(
 
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+def evaluate_predictions_json(
+    predictions_json: Path | str,
+    *,
+    config_path: Path | str = "configs/eval/default.yaml",
+    split: str = "val",
+    tag: str | None = None,
+    use_ignored_regions: bool | None = None,
+    dataset_dir: Path | str | None = None,
+    ignored_regions_dir: Path | str | None = None,
+    output_eval_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Score C++ TensorRT ``visdrone_infer_cli`` JSON detections via ``det_metrics.py``."""
+    pred_file = paths.resolve_config_path(predictions_json)
+    if not pred_file.is_file():
+        raise FileNotFoundError(f"Predictions JSON not found: {pred_file}")
+
+    requested_split = split.lower()
+    if requested_split not in SPLIT_MAP:
+        raise ValueError(
+            f"Unsupported split {requested_split!r}; expected one of {sorted(SPLIT_MAP)}."
+        )
+    split_subdir = SPLIT_MAP[requested_split]
+
+    payload = json.loads(pred_file.read_text(encoding="utf-8"))
+    eval_cfg = load_eval_config(config_path)
+
+    ds_root = paths.resolve_config_path(dataset_dir) if dataset_dir is not None else paths.DATASET
+    ign_root = (
+        paths.resolve_config_path(ignored_regions_dir)
+        if ignored_regions_dir is not None
+        else paths.IGNORED_REGIONS
+    )
+    gt_by_id = load_yolo_ground_truth(
+        dataset_dir=ds_root,
+        ignored_regions_dir=ign_root,
+        split=split_subdir,
+    )
+
+    det_by_id: dict[str, ImageDetections] = {}
+    for img_id, item in (payload.get("detections") or {}).items():
+        det_by_id[img_id] = ImageDetections(
+            image_id=img_id,
+            boxes_xyxy=np.asarray(item.get("boxes_xyxy", []), dtype=np.float64).reshape(-1, 4),
+            scores=np.asarray(item.get("scores", []), dtype=np.float64).reshape(-1),
+            class_ids=np.asarray(item.get("class_ids", []), dtype=np.int64).reshape(-1),
+        )
+
+    mask_ignored = (
+        bool(use_ignored_regions)
+        if use_ignored_regions is not None
+        else bool(eval_cfg.get("use_ignored_regions", True))
+    )
+    eval_max_det = int(payload.get("max_det", eval_cfg.get("max_det", 500)))
+    ignore_ioa_thresh = float(eval_cfg.get("ignore_ioa_thresh", 0.5))
+    cm_conf = float(eval_cfg.get("cm_conf", 0.25))
+    cm_iou = float(eval_cfg.get("cm_iou", 0.5))
+
+    metrics = evaluate_detections(
+        gt_by_id=gt_by_id,
+        det_by_id=det_by_id,
+        class_names=list(VisDroneConverter.CLASS_NAMES),
+        max_det=eval_max_det,
+        use_ignored_regions=mask_ignored,
+        ignore_ioa_thresh=ignore_ioa_thresh,
+        cm_conf=cm_conf,
+        cm_iou=cm_iou,
+        operating_confs=eval_cfg.get("operating_confs"),
+    )
+
+    precision = str(payload.get("precision", "fp16")).lower()
+    engine_path = str(payload.get("engine", pred_file))
+    run_prefix = tag or Path(engine_path).stem
+    run_tag = (
+        f"{run_prefix}_{split_subdir}_trt_{precision}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    )
+    eval_base = (
+        paths.resolve_config_path(output_eval_dir)
+        if output_eval_dir is not None
+        else paths.RUNS_PROJECT / "eval"
+    )
+    report_dir = eval_base / run_tag
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report_path = report_dir / "metrics.json"
+
+    report: dict[str, Any] = {
+        "timestamp": datetime.now().isoformat(),
+        "git_commit": get_git_commit_hash(),
+        "weights": engine_path,
+        "split": split_subdir,
+        "split_manifest": _read_split_manifest_meta(),
+        "config": {
+            "config_path": str(paths.resolve_config_path(config_path)),
+            "runtime": str(payload.get("runtime", "tensorrt")),
+            "precision": precision,
+            "decoder_type": str(payload.get("decoder_type", "unknown")),
+            "imgsz": int(payload.get("imgsz", eval_cfg.get("imgsz", 1280))),
+            "conf": float(payload.get("conf", eval_cfg.get("conf", 0.001))),
+            "iou": float(payload.get("iou", eval_cfg.get("iou", 0.7))),
+            "max_det": eval_max_det,
+            "use_ignored_regions": mask_ignored,
+            "predictions_json": str(pred_file),
+        },
+        "latency": payload.get("latency") or {},
+        "metrics": metrics,
+        "report_path": str(report_path),
+    }
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report

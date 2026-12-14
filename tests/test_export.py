@@ -8,8 +8,9 @@ from typing import Any
 
 import numpy as np
 import pytest
+from PIL import Image
 
-from visdrone.evaluation import extract_run_row
+from visdrone.evaluation import evaluate_predictions_json, extract_run_row
 from visdrone.inference import (
     decode_onnx_output,
     export_to_onnx,
@@ -218,3 +219,58 @@ def test_export_to_onnx_writes_sidecar_metadata(
         label="r2_onnx",
     )
     assert row["mode"] == "onnx-cuda"
+
+
+def test_evaluate_predictions_json_and_trt_compare_mode(tmp_path: Path) -> None:
+    ds_dir = tmp_path / "dataset"
+    ign_dir = ds_dir / "ignored_regions"
+    (ds_dir / "images" / "val").mkdir(parents=True)
+    (ds_dir / "labels" / "val").mkdir(parents=True)
+    ign_dir.mkdir(parents=True)
+
+    Image.new("RGB", (200, 100)).save(ds_dir / "images" / "val" / "seq1_0001.jpg")
+    # Class 3 (car), pixel xyxy [80, 40, 120, 60]
+    (ds_dir / "labels" / "val" / "seq1_0001.txt").write_text(
+        "3 0.5 0.5 0.2 0.2\n", encoding="utf-8"
+    )
+    (ign_dir / "val.json").write_text(json.dumps({"split": "val", "regions": {}}), encoding="utf-8")
+
+    pred_json = tmp_path / "trt_preds.json"
+    pred_json.write_text(
+        json.dumps(
+            {
+                "runtime": "tensorrt",
+                "engine": "r2_yolo26s_e2e_1280_fp16.engine",
+                "precision": "fp16",
+                "decoder_type": "yolo_end2end",
+                "imgsz": 1280,
+                "conf": 0.001,
+                "iou": 0.7,
+                "max_det": 500,
+                "latency": {"mean_ms": 10.5, "p95_ms": 12.0, "fps": 95.2, "gpu_name": "RTX 3060"},
+                "detections": {
+                    "seq1_0001": {
+                        "boxes_xyxy": [[80.0, 40.0, 120.0, 60.0]],
+                        "scores": [0.95],
+                        "class_ids": [3],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = evaluate_predictions_json(
+        pred_json,
+        split="val",
+        tag="r2_e2e_fp16",
+        dataset_dir=ds_dir,
+        ignored_regions_dir=ign_dir,
+        output_eval_dir=tmp_path / "eval",
+    )
+    assert report["metrics"]["overall"]["mAP50"] == pytest.approx(1.0)
+    assert Path(report["report_path"]).is_file()
+
+    row = extract_run_row(report, label="r2_trt_fp16")
+    assert row["mode"] == "trt-fp16"
+    assert row["fps"] == pytest.approx(95.2)

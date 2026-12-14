@@ -36,6 +36,9 @@ def _format_mode(config: dict[str, Any]) -> str:
         prov = str(config.get("provider", "cpu")).lower()
         tag = "cuda" if "cuda" in prov else "cpu"
         return f"onnx-{tag}"
+    if runtime == "tensorrt":
+        prec = str(config.get("precision", "fp16")).lower()
+        return f"trt-{prec}"
     tiling = config.get("tiling")
     if isinstance(tiling, dict) and tiling.get("enabled"):
         fusion = str(tiling.get("fusion", "wbf")).lower()

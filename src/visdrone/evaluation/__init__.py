@@ -17,7 +17,11 @@ from .det_metrics import (
     evaluate_detections,
     load_yolo_ground_truth,
 )
-from .evaluator import collect_ultralytics_predictions, evaluate_detector
+from .evaluator import (
+    collect_ultralytics_predictions,
+    evaluate_detector,
+    evaluate_predictions_json,
+)
 
 __all__ = [
     "DEFAULT_OPERATING_CONFS",
@@ -30,6 +34,7 @@ __all__ = [
     "discover_eval_reports",
     "evaluate_detections",
     "evaluate_detector",
+    "evaluate_predictions_json",
     "extract_run_row",
     "format_comparison_markdown",
     "load_eval_report",
