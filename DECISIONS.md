@@ -70,3 +70,14 @@ Single source of truth for project development context, historical baselines, an
   - Default `include_full_frame: true` alongside tile crops so large vehicles spanning tile seams keep whole-object context, and calibrate WBF cluster scores as `sum(w_i * s_i) / sum(w_i)` over contributing detections (plus optional `ios_thresh` containment filtering) so non-overlapping single-tile detections retain calibrated scores across `conf=0.10/0.25/0.50` operating points.
   - Add `src/visdrone/evaluation/compare.py` and `scripts/05_compare_runs.py` to tabulate saved `metrics.json` reports side by side across native and tiled modes.
 
+## D-010 (2026-12): Sprint 2 Head-to-Head Results (`R1` vs. `R2` vs. Tiled) on Local RTX 3060
+
+- **Context:** Trained controlled `1280px` runs on Colab Pro (`6,471` `DET-train` images, `seed=42`, `SGD`, `nbs=64`)—`R1` (`yolo11s`, early-stopped ep `82`, best ep `57`) and `R2` (`yolo26s`, early-stopped ep `79`, best ep `54`)—and evaluated all candidates uniformly (`batch=1`, `NVIDIA GeForce RTX 3060 Laptop GPU`, ignored-masked COCO 101-pt) on official `DET-val` (`548` images, `38,759` GT):
+  - **`R2` (`yolo26s @ 1280`, native):** `mAP@0.5 = 53.67%`, `mAP@0.5:0.95 = 33.44%`, `AP_S = 24.58%`, `Traffic mAP@0.5 = 63.80%`, `MOT-5 mAP@0.5 = 64.27%`, `F1@0.25 = 70.97%` (`Traffic 78.13%`), `F1@0.10 = 65.44%`; `mean = 39.67 ms` (`p95 = 47.75 ms`, `25.2 FPS`; `pre 5.70 / infer 22.45 / post 2.47 ms`).
+  - **`R1` (`yolo11s @ 1280`, native):** `mAP@0.5 = 53.17%`, `mAP@0.5:0.95 = 33.04%`, `AP_S = 24.53%`, `Traffic mAP@0.5 = 63.83%`, `MOT-5 mAP@0.5 = 64.04%`, `F1@0.25 = 70.49%` (`Traffic 77.95%`), `F1@0.10 = 63.98%`; `mean = 40.78 ms` (`p95 = 46.02 ms`, `24.5 FPS`; `pre 6.16 / infer 22.76 / post 2.43 ms`).
+  - **`R2` (`yolo26s @ 1280`, `tiled-wbf@640`, `avg_tiles = 6.19`):** `mAP@0.5 = 52.38%`, `mAP@0.5:0.95 = 31.84%`, `AP_S = 23.78%`, `Traffic mAP@0.5 = 61.64%`, `MOT-5 mAP@0.5 = 62.35%`, `F1@0.25 = 66.50%`, `Recall@0.5 = 75.37%` (`Traffic 80.20%`); `mean = 256.85 ms` (`p95 = 446.38 ms`, `3.9 FPS`).
+  - **`v1` baseline (`yolov8s @ 640`, native):** `mAP@0.5 = 23.48%`, `mAP@0.5:0.95 = 13.09%`, `AP_S = 6.76%`; `mean = 28.45 ms` (`p95 = 39.00 ms`, `35.15 FPS`).
+- **Decision:**
+  - Select **`R2` (`yolo26s @ 1280px`)** as the primary detector candidate (`+0.50 pts` mAP@0.5, `+0.40 pts` mAP@0.5:0.95, `+1.46 pts` F1@0.10 for dense crowds/ByteTrack low-score recovery, faster RTX 3060 mean latency, and NMS-free TensorRT graph), while retaining **`R1` (`yolo11s @ 1280px`)** as the NMS baseline for Sprint 3 TensorRT FP32/FP16/INT8 parity & latency comparison.
+  - Use **native `1280px`** (not tiled WBF) for real-time UAV MOT (`25.2 FPS` PyTorch vs. `3.9 FPS` tiled); defer `R3` (`yolo26s-p2`) until Sprint 4 MOT error analysis shows whether tiny-object misses actually bottleneck track stability. Keep `DET-test-dev` strictly held out until final Sprint 3/4 evaluation.
+
