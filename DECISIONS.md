@@ -120,3 +120,23 @@ Single source of truth for project development context, historical baselines, an
 - **Generalization Assessment:** Relative to `DET-val` (`56.09%` / `34.83%` / `26.37%` `AP_S`), `DET-test-dev` drops `-10.39` pts `mAP@0.5`, `-7.86` pts `mAP@0.5:0.95`, and `-9.47` pts `AP_S` (`Traffic -7.70` pts, `MOT-5 -8.61` pts), consistent with published VisDrone `val` → `test-dev` hardness gaps and removing the upstream `5.1%` `DET-val` sequence overlap. Dominant `conf=0.25` confusions remain `van -> car` (`2,068`), `car -> van` (`1,005`), `people -> pedestrian` (`350`), `bicycle -> motor` (`306`), and `bus -> truck` (`267`).
 - **Decision:** Keep `r2_yolo26s_e2e_1280_fp16.engine` locked with zero tuning on `DET-test-dev` and proceed to Sprint 4 C++17 MOT + Optical-Flow CMC on `VisDrone2019-VID-val`.
 
+## D-014: C++17 ByteTrack MOT + Sparse Optical-Flow CMC & `VID-val` Ablation (Sprint 4)
+
+- **Context:** Implemented the C++17 8-state Kalman + two-stage ByteTrack tracker (`kalman_tracker.hpp`/`.cpp`), Sparse Optical-Flow + RANSAC partial-affine CMC (`cmc.hpp`/`.cpp`), `visdrone_track_cli.cpp`, offline `ctest` suite (`test_mot_cmc.cpp`), and pure-NumPy Python MOT evaluator (`mot_metrics.py`, `scripts/08_eval_mot.py`, `tests/test_mot_metrics.py`) with zero-tuning defaults from `configs/trt_mot.yaml` (`high_conf=0.50`, `low_conf=0.10`, `match_iou=0.30`, `second_match_iou=0.50`, `max_age=30`, `min_hits=3`). Initial profiling with unconstrained `0.5×` downscale (`max_corners=400`) + concurrent `--save-video` MP4 encoding ran at `90.71 ms` (`11.02 FPS`, `cmc=35.14 ms` peaking at `66.18 ms` on 4K `uav0000268`). Clamping CMC working width (`cmc_max_width=640`, `max_corners=200`, resizing before grayscale conversion) dropped CMC overhead **4.2×** (`8.36 ms` sequential), and adding `std::async` CPU/GPU pipelining (`estimate_using_prev_mask` + `set_last_detections`) overlapped CMC with TensorRT inference to cut mean wall-clock frame time by a further `7.61 ms` (`21.48 FPS -> 25.68 FPS`, `p50=32.75 ms`).
+- **Recorded `VisDrone2019-VID-val` CMC Ablation (`2,846` frames, non-video benchmark):**
+  - **`mot_5` (official VisDrone-MOT 5-class, `72,690` GT, `473` GT tracks):**
+    - Without CMC: `HOTA=47.40%` (`DetA=43.18%`, `AssA=53.86%`), `MOTA=42.19%`, `IDF1=57.29%`, `P=74.95%`, `R=65.06%`, `IDSW=820`, `Frag=1276`, `mean=31.97 ms` (`31.28 FPS`)
+    - Sequential CMC (`640px`): `HOTA=52.02%` (`DetA=44.30%`, `AssA=62.91%`), `MOTA=42.79%`, `IDF1=64.98%`, `P=73.01%`, `R=68.53%`, `IDSW=300` (`-63.4%`), `Frag=1165`, `mean=46.56 ms` (`21.48 FPS`)
+    - Async CMC (`640px`, default): **`HOTA=51.95%`** (`DetA=44.29%`, `AssA=62.75%`), **`MOTA=42.76%`**, **`IDF1=64.85%`**, `P=72.99%`, **`R=68.53%`**, **`IDSW=303`** (`-517` / `-63.0%`), **`Frag=1167`**, **`mean=38.95 ms`** (`p50=32.75 ms`, **`25.68 FPS`**)
+  - **`traffic_vehicles` (`car, van, truck, bus, motor`, `52,311` GT, `346` GT tracks):**
+    - Without CMC: `HOTA=46.29%`, `MOTA=32.52%`, `IDF1=55.51%`, `IDSW=391`, `Frag=659`
+    - Async CMC (`640px`): **`HOTA=50.46%`** (`+4.17 pts`), `MOTA=32.20%` (`-0.32 pts`), **`IDF1=61.34%`** (`+5.83 pts`), **`IDSW=173`** (`-218`), `Frag=660` (`+1`)
+  - **`all_10` (`114,132` GT, `758` GT tracks):**
+    - Without CMC: `HOTA=43.21%`, `MOTA=35.56%`, `IDF1=52.45%`, `IDSW=1548`, `Frag=2253`
+    - Async CMC (`640px`): **`HOTA=47.74%`** (`+4.53 pts`), `MOTA=36.04%` (`+0.48 pts`), **`IDF1=59.60%`** (`+7.15 pts`), **`IDSW=984`** (`-564`), **`Frag=2221`** (`-32`)
+- **Sequence & Runtime Notes (`2,846` frames, RTX 3060 Laptop GPU):**
+  - `--cmc off`: `mean=31.97 ms` (`31.28 FPS`; `pre=6.49, infer=25.22, post=0.02, track=0.25 ms`).
+  - `--cmc on --cmc-max-width 640 --async-cmc off`: `mean=46.56 ms` (`21.48 FPS`; `pre=6.81, infer=31.11, post=0.02, cmc=8.36, track=0.26 ms`).
+  - `--cmc on --cmc-max-width 640 --async-cmc on`: `mean=38.95 ms` (`25.68 FPS`, **`p50=32.75 ms`**, `p95=79.14 ms`; overlapped timers `pre=12.11, infer=26.47, post=0.02, cmc=11.08, track=0.30 ms`), clearing `30 FPS` on `uav0000086` (`26.49 ms` / `37.7 FPS`), `uav0000182` (`28.52 ms` / `35.1 FPS`), and `uav0000339` (`31.61 ms` / `31.6 FPS`), while high-res `uav0000268_05773_v` ran `51.91 ms` (and remained detector-recall limited at `Recall=22.76%`).
+- **Decision:** Adopt `cmc_max_width: 640` (`max_corners: 200`) + `std::async` CPU/GPU CMC overlap as the default Sprint 4 pipeline (`-517` IDSW / `+4.55 pts` HOTA at `-0.07 pts` vs. sequential CMC and `+4.20 FPS` wall-clock gain). Removing the remaining CPU OpenCV resize contention (`pre=12.11 ms`) via CUDA letterbox preprocessing would push aggregate `mean_ms` below `33 ms` across 4K streams too.
+

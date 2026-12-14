@@ -63,6 +63,8 @@ add_library(visdrone_trt STATIC
     src/postprocess.cpp
     src/calibrator.cpp
     src/trt_engine.cpp
+    src/cmc.cpp
+    src/kalman_tracker.cpp
 )
 target_include_directories(visdrone_trt
     PUBLIC
@@ -90,13 +92,20 @@ target_link_libraries(visdrone_infer_cli PRIVATE visdrone_trt)
 add_executable(visdrone_benchmark_cli apps/visdrone_benchmark_cli.cpp)
 target_link_libraries(visdrone_benchmark_cli PRIVATE visdrone_trt)
 
+add_executable(visdrone_track_cli apps/visdrone_track_cli.cpp)
+target_link_libraries(visdrone_track_cli PRIVATE visdrone_trt)
+
 enable_testing()
 add_executable(visdrone_trt_unit_tests tests/test_visdrone_trt.cpp)
 target_link_libraries(visdrone_trt_unit_tests PRIVATE visdrone_trt)
 add_test(NAME visdrone_trt_unit_tests COMMAND visdrone_trt_unit_tests)
 
+add_executable(visdrone_mot_unit_tests tests/test_mot_cmc.cpp)
+target_link_libraries(visdrone_mot_unit_tests PRIVATE visdrone_trt)
+add_test(NAME visdrone_mot_unit_tests COMMAND visdrone_mot_unit_tests)
+
 if(WIN32)
-    set_tests_properties(visdrone_trt_unit_tests PROPERTIES
+    set_tests_properties(visdrone_trt_unit_tests visdrone_mot_unit_tests PROPERTIES
         ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${TENSORRT_BIN_DIR};PATH=path_list_prepend:${TENSORRT_LIB_DIR};PATH=path_list_prepend:${OPENCV_BIN_DIR};PATH=path_list_prepend:${CUDAToolkit_BIN_DIR}"
     )

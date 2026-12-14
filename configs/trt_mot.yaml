@@ -30,3 +30,4 @@ tracker:
   min_hits: 3
   cmc_enabled: true
   cmc_method: "sparse_optflow_affine"
+  cmc_max_width: 640

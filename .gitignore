@@ -28,12 +28,14 @@ build/
 
 # Data directories (large files)
 data/raw/
+*.zip
 dataset/images/
 dataset/labels/
 dataset/ignored_regions/
 configs/visdrone_runtime.yaml
 
 # Training outputs (keep canonical v1 baseline metadata & best.pt)
+runs/mot/
 runs/detect/*
 !runs/detect/yolov8s_20260224_1745502/
 runs/detect/yolov8s_20260224_1745502/*

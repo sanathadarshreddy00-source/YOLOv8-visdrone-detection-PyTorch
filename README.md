@@ -1,14 +1,14 @@
 # VisDrone2019 Aerial Perception — Real-Time TensorRT Detection & Multi-Object Tracking
 
-Real-time (`>= 30 FPS` on an NVIDIA RTX 3060 6 GB edge GPU) aerial perception pipeline for **UAV Multi-Object Tracking (MOT) and traffic flow analysis** on VisDrone2019. Python (`src/visdrone/`) handles dataset preparation, training, ONNX export, and metric evaluation; C++17 (`cpp/`) owns production TensorRT 10.16 inference and the upcoming Camera-Motion-Compensated (CMC) tracker.
+Real-time (`>= 30 FPS` on an NVIDIA RTX 3060 6 GB edge GPU) aerial perception pipeline for **UAV Multi-Object Tracking (MOT) and traffic flow analysis** on VisDrone2019. Python (`src/visdrone/`) handles dataset preparation, training, ONNX export, and detection/tracking evaluation; C++17 (`cpp/`) owns TensorRT 10.16 inference, ByteTrack association, and Sparse Optical-Flow Camera Motion Compensation (CMC).
 
 ---
 
 ## System Architecture & Pipeline Status
 
 1. **Stage 1 — High-Resolution Aerial Detection (Complete):** Controlled `1280px` `YOLO26s` (NMS-free) vs. `YOLO11s` (NMS) training on full `VisDrone2019-DET-train` (`6,471` images), evaluated on overall COCO AP, size buckets (`AP_S`/`AP_M`/`AP_L`), and tracking-relevant slices (`Traffic`, `MOT-5`).
-2. **Stage 2 — C++17 + TensorRT 10.16 Edge Runtime (Complete):** Static opset-17 ONNX export, standalone `visdrone_trt` C++17 library (`CMake` + `ctest`), and full `FP32`/`FP16`/`INT8` precision-parity and latency benchmarking on RTX 3060.
-3. **Stage 3 — Aerial MOT + Optical-Flow CMC (Next):** C++17 Kalman/ByteTrack-style multi-object tracker paired with sparse optical-flow Camera Motion Compensation to counter rapid UAV pan/tilt/yaw, quantitatively evaluated (`HOTA`, `MOTA`, `IDF1`, ID switches, CMC on/off ablation) on `VisDrone2019-VID-val` (`7` sequences / `2,846` frames).
+2. **Stage 2 — C++17 + TensorRT 10.16 Edge Runtime (Complete):** Static opset-17 ONNX export, standalone `visdrone_trt` C++17 library (`CMake` + `ctest`), `FP32`/`FP16`/`INT8` precision-parity benchmarking (`DET-val`), and locked post-freeze evaluation on `DET-test-dev`.
+3. **Stage 3 — Aerial MOT + Optical-Flow CMC (Complete):** C++17 8-state Kalman + two-stage ByteTrack tracker paired with Shi-Tomasi / PyrLK / RANSAC Camera Motion Compensation (`visdrone_track_cli`), quantitatively evaluated (`HOTA`, `MOTA`, `IDF1`, `IDSW`, `Frag`, CMC on/off ablation) across all `7` `VisDrone2019-VID-val` sequences (`2,846` frames).
 
 ---
 
@@ -46,11 +46,38 @@ Single post-freeze evaluation of `r2_yolo26s_e2e_1280_fp16.engine` across all `1
 
 ### Limitations & Recorded Failure Modes
 
-- **Tiny & rare objects:** Small boxes (`<32² px`, `68.6%` of GT) remain the primary accuracy bottleneck (`AP_S = 26.37%`), alongside rare classes (`awning-tricycle`, `bicycle`) and fine-grained swaps (`van -> car`, `pedestrian <-> people`).
+- **Tiny & rare objects:** Small boxes (`<32² px`, `68.6%` of GT) remain the primary accuracy bottleneck (`AP_S = 26.37%` val / `16.90%` test-dev), alongside rare classes (`awning-tricycle`, `bicycle`) and fine-grained swaps (`van -> car`, `pedestrian <-> people`).
 - **Naive PTQ INT8 (`EntropyCalibrator2`, 300 `DET-train` frames):** Collapsed accuracy across all three `1280px` graphs (`-11.8` to `-15.7` pts mAP@0.5) for only `+3–6 FPS` over FP16; viable INT8 here requires QAT or ModelOpt selective Q/DQ layer exclusion.
 - **SAHI tiled inference (`640px`, `avg_tiles = 6.19`):** Boosted raw `Recall@0.5` (`70.15% -> 75.37%`) but reduced AP (`53.67% -> 52.38%`) from seam clipping and WBF score averaging at `3.9 FPS` — ruled out for real-time MOT.
 - **v1 prototype failure mode (`runs/detect/yolov8s_20260224_1745502/`):** The earlier `640px` `yolov8s` baseline trained on a random 80/20 frame split of the `1,610`-image `DET-test-dev` subset (`99.1%` sequence overlap between train and val), inflating its recorded val mAP@0.5 to `36.35%`; on unseen `DET-val` it dropped to `23.48%` (`6.76%` `AP_S`).
 - **Upstream `DET-val` overlap audit:** Official `VisDrone2019-DET-val` shares 24 flight sequences (`28 / 548 = 5.1%`) with `DET-train` (logged in `splits/split_manifest.json`); setting `data.use_external_val: false` switches to a strict 0-overlap sequence-grouped split. Held-out `DET-test-dev` has `0` overlap and was evaluated once post-freeze (`45.70%` mAP@0.5, `-10.39` pts vs. `DET-val`).
+
+---
+
+## Aerial Multi-Object Tracking & CMC Ablation (`VisDrone2019-VID-val`, RTX 3060)
+
+Evaluated uniformly without video encoding via `visdrone_track_cli` (`r2_yolo26s_e2e_1280_fp16.engine`, `high_conf=0.50`, `low_conf=0.10`, `match_iou=0.30`, `second_match_iou=0.50`, `max_age=30`, `min_hits=3`, `cmc_max_width=640`, `max_corners=200`) across all `7` sequences (`2,846` frames) with VisDrone ignored-region FP masking:
+
+### `mot_5` (Official VisDrone-MOT 5-Class: `pedestrian, car, van, truck, bus` — `72,690` GT)
+
+| Variant | HOTA | MOTA | IDF1 | Precision | Recall | IDSW | Frag | DetA | AssA | Mean ms | FPS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Without CMC** | 47.40% | 42.19% | 57.29% | **74.95%** | 65.06% | 820 | 1276 | 43.18% | 53.86% | **31.97** | **31.3** |
+| **With CMC (`640px`, sequential)** | **52.02%** | **42.79%** | **64.98%** | 73.01% | **68.53%** | **300** | **1165** | **44.30%** | **62.91%** | 46.56 | 21.5 |
+| **With CMC (`640px`, `std::async`)** | 51.95% | 42.76% | 64.85% | 72.99% | **68.53%** | 303 | 1167 | 44.29% | 62.75% | 38.95 | 25.7 |
+| **Delta (Async CMC − Without)** | **+4.55 pts** | **+0.57 pts** | **+7.56 pts** | -1.96 pts | **+3.46 pts** | **-517 (-63.0%)** | **-109** | **+1.11 pts** | **+8.89 pts** | +6.98 ms | -5.6 |
+
+### `traffic_vehicles` (`car, van, truck, bus, motor` — `52,311` GT) & `all_10` (`114,132` GT)
+
+| Slice / Variant | HOTA | MOTA | IDF1 | Precision | Recall | IDSW | Frag | DetA | AssA |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `traffic_vehicles` (Without CMC) | 46.29% | **32.52%** | 55.51% | **69.30%** | 59.73% | 391 | **659** | 38.81% | 57.07% |
+| **`traffic_vehicles` (Async CMC)** | **50.46%** | 32.20% | **61.34%** | 67.27% | **63.37%** | **173** | 660 | **40.13%** | **65.30%** |
+| `all_10` (Without CMC) | 43.21% | 35.56% | 52.45% | **71.70%** | 61.00% | 1548 | 2253 | 39.79% | 48.97% |
+| **`all_10` (Async CMC)** | **47.74%** | **36.04%** | **59.60%** | 69.60% | **65.52%** | **984** | **2221** | **41.45%** | **57.06%** |
+
+- **CMC & CPU/GPU overlap gains:** Sparse background optical flow + RANSAC partial-affine compensation (`640px` width, `200` corners) cut `mot_5` ID switches by **63.0%–63.4%**, lifted `AssA` by **+8.89–9.04 pts**, and raised `IDF1` by **+7.56–7.69 pts**. Clamping CMC width from un-capped `0.5×` to `640px` cut CMC cost **4.2×** (`35.14 -> 8.36 ms` mean; **7.8×** on 4K `uav0000268`), and overlapping CMC on a background `std::async` thread with TensorRT inference cut mean wall-clock frame time from `46.56 ms` (`21.5 FPS`) to **`38.95 ms` (`25.7 FPS`, median `p50 = 32.75 ms` / `30.5 FPS`)** at virtually identical `HOTA` (`-0.07 pts`) and even fewer `traffic_vehicles` IDSW (`173` vs. `176`).
+- **Remaining bottlenecks:** Standard-resolution sequences clear 30 FPS with async CMC (`uav0000086`: **`37.7 FPS`**, `uav0000182`: **`35.1 FPS`**, `uav0000339`: **`31.6 FPS`**), while 978-frame high-res `uav0000268_05773_v` ran at `51.91 ms` (driven by `38.46 ms` sustained laptop TensorRT infer + OpenCV CPU resize contention inflating `pre` to `12.11 ms`) and remained detector-recall limited (`Recall=22.76%`, `36/48` ML tracks), capping aggregate `MOTA`.
 
 ---
 
@@ -115,26 +142,31 @@ cpp\build\Release\visdrone_infer_cli.exe --onnx runs\detect\exports\r2_yolo26s_e
 
 # Standalone single-frame TensorRT latency microbenchmark
 cpp\build\Release\visdrone_benchmark_cli.exe --engine runs\detect\exports\r2_yolo26s_e2e_1280_fp16.engine --image <sample.jpg> --precision fp16 --warmup 20 --iters 100
+
+# Run C++17 ByteTrack MOT + Optical-Flow CMC on VisDrone2019-VID-val & score ablation
+cpp\build\Release\visdrone_track_cli.exe --engine runs\detect\exports\r2_yolo26s_e2e_1280_fp16.engine --input data\raw\VisDrone2019\VisDrone2019-VID-val\sequences --batch-sequences --output-dir runs\mot\vid_val_no_cmc --cmc off
+cpp\build\Release\visdrone_track_cli.exe --engine runs\detect\exports\r2_yolo26s_e2e_1280_fp16.engine --input data\raw\VisDrone2019\VisDrone2019-VID-val\sequences --batch-sequences --output-dir runs\mot\vid_val_with_cmc_async --cmc on --cmc-max-width 640 --async-cmc on
+.venv\Scripts\python.exe scripts\08_eval_mot.py --pred-dir runs\mot\vid_val_with_cmc_async --compare-dir runs\mot\vid_val_no_cmc --output-json runs\mot\vid_val_ablation_async.json
 ```
 
 ---
 
 ## Repository Layout
 
-- `cpp/` — C++17 + TensorRT 10.16 + OpenCV 5.1 edge inference library (`visdrone_trt`), CLI runners (`visdrone_infer_cli`, `visdrone_benchmark_cli`), and `ctest` unit tests (`CMakeLists.txt`, `CMakePresets.json`).
+- `cpp/` — C++17 + TensorRT 10.16 + OpenCV 5.1 inference & MOT library (`visdrone_trt`, ByteTrack + Sparse Optical-Flow CMC), CLI runners (`visdrone_infer_cli`, `visdrone_benchmark_cli`, `visdrone_track_cli`), and `ctest` unit tests (`CMakeLists.txt`, `CMakePresets.json`).
 - `src/visdrone/` — installable Python library (`data/`, `training/`, `evaluation/`, `inference/`, `utils/`) configured via `pyproject.toml`.
 - `configs/` — `paths.yaml`, `visdrone.yaml` template, `train/` (`baseline_640.yaml`, `yolo11s_1280.yaml`, `yolo26s_1280.yaml`), `eval/default.yaml`, and `trt_mot.yaml`.
-- `scripts/` — thin CLI entry points (`01_prepare_data.py` through `07_eval_trt_predictions.py`).
+- `scripts/` — thin CLI entry points (`01_prepare_data.py` through `08_eval_mot.py`).
 - `notebooks/` — reproducible Colab Pro training & validation runner (`colab_train.ipynb`).
-- `tests/` — `pytest` unit, dataset-integrity, export, and integration tests.
+- `tests/` — `pytest` unit, dataset-integrity, export, MOT metrics, and integration tests.
 - `splits/` — deterministic split manifests (`det_train.txt`, `det_val.txt`, `det_test_dev.txt`, `split_manifest.json`).
 - Governance & archives: `DECISIONS.md` (Architecture Decision Records), `AGENTS.md` (engineering rules), `.github/workflows/ci.yml`, `legacy/`, and `runs/detect/yolov8s_20260224_1745502/`.
 
 ---
 
-## Next Milestone
+## Future Engineering Improvements
 
-- Implement C++17 ByteTrack/Kalman Multi-Object Tracking paired with sparse optical-flow Camera Motion Compensation (`visdrone_track_cli`) on the frozen `r2_yolo26s_e2e_1280_fp16.engine`, quantitatively evaluated on `VisDrone2019-VID-val` (`HOTA`, `MOTA`, `IDF1`, ID switches) with an explicit CMC on/off ablation.
+- Move letterbox/HWC->NCHW preprocessing (`12.11 ms` under async CPU load) onto a fused CUDA kernel (avoiding OpenCV CPU resize contention with `std::async` optical-flow CMC) so `--cmc on` clears `>= 30 FPS` across 4K laptop workloads too, and evaluate on held-out `VisDrone2019-MOT-test-dev`.
 
 ## References
 
