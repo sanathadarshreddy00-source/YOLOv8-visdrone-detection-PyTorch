@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "visdrone"
 version = "0.2.0"
-description = "Aerial object detection, TensorRT edge inference, and MOT pipeline for VisDrone2019."
+description = "Real-time aerial detection, C++17 TensorRT inference, and multi-object tracking pipeline for VisDrone2019."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
